@@ -12,3 +12,14 @@ import secrets
 os.environ.setdefault("JWT_SECRET_KEY", secrets.token_urlsafe(48))
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://localhost:5432/csec_unit_tests_unused")
 os.environ.setdefault("RUN_MIGRATIONS_ON_STARTUP", "false")
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _clear_settings_cache():
+    from app.services.settings import invalidate_settings_cache
+
+    invalidate_settings_cache()
+    yield
+    invalidate_settings_cache()

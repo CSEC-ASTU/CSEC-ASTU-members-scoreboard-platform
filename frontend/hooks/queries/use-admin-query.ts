@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, keepPreviousData } from "@tanstack/react-query"
 import { settingsService, adminService } from "@/lib/api"
 import { PLATFORM_SETTINGS, type PlatformSettings } from "@/lib/csec-data"
 
@@ -38,6 +38,7 @@ export function useAuditLog(params?: { page?: number; page_size?: number }, enab
     queryKey: ["audit-log", params],
     queryFn: () => adminService.getAuditLog(params),
     enabled,
+    placeholderData: keepPreviousData,
     staleTime: 30 * 1000,
   })
 }
@@ -47,6 +48,7 @@ export function useLoginFailures(params?: { page?: number; page_size?: number },
     queryKey: ["login-failures", params],
     queryFn: () => adminService.getLoginFailures(params),
     enabled,
+    placeholderData: keepPreviousData,
     staleTime: 30 * 1000,
   })
 }

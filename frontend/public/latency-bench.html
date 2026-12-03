@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSEC ASTU — Endpoint Latency Benchmarker</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --panel: #131722;
+      --panel-2: #191f2e;
+      --border: #262e42;
+      --text: #e8ecf4;
+      --muted: #8b95ad;
+      --accent: #7c3aed;
+      --accent-2: #8b5cf6;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }
+    .container { max-width: 1320px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+    .subtitle { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+    label { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 5px; }
+    input, select {
+      width: 100%;
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: var(--mono);
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-2); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+    button.secondary:hover { border-color: var(--accent-2); }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .stat {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .stat-val { font-size: 20px; font-weight: 700; font-family: var(--mono); margin-top: 4px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; background: var(--panel-2); position: sticky; top: 0; }
+    td.mono { font-family: var(--mono); }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-family: var(--mono);
+      font-weight: 600;
+    }
+    .ok { background: rgba(16, 185, 129, 0.14); color: var(--green); }
+    .warn { background: rgba(245, 158, 11, 0.16); color: var(--amber); }
+    .err { background: rgba(239, 68, 68, 0.16); color: var(--red); }
+    .muted { color: var(--muted); }
+    textarea {
+      width: 100%;
+      min-height: 240px;
+      background: #090b10;
+      color: #d6deeb;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      resize: vertical;
+    }
+    .progress-bar {
+      height: 6px;
+      background: var(--panel-2);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 12px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), #06b6d4);
+      transition: width 0.2s ease;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>CSEC-ASTU Endpoint Latency Benchmarker</h1>
+    <p class="subtitle">
+      Open this page on the same origin as your frontend (e.g. <code>http://localhost:3000/latency-bench.html</code>) while logged in so <code>HttpOnly</code> session cookies are included automatically.
+    </p>
+
+    <div class="card">
+      <div class="controls">
+        <div>
+          <label for="preset">Target Preset</label>
+          <select id="preset">
+            <option value="/api/proxy">Next.js Proxy (/api/proxy -> Backend)</option>
+            <option value="http://localhost:8000/api/v1">Direct Local Backend (localhost:8000/api/v1)</option>
+            <option value="custom">Custom Base URL</option>
+          </select>
+        </div>
+        <div>
+          <label for="baseUrl">API Base URL</label>
+          <input id="baseUrl" type="text" value="/api/proxy" />
+        </div>
+        <div>
+          <label for="pingUrl">DB-Free /ping URL</label>
+          <input id="pingUrl" type="text" value="http://localhost:8000/ping" />
+        </div>
+        <div>
+          <label for="iterations">Runs per Endpoint (1st = Cold)</label>
+          <input id="iterations" type="number" min="1" max="10" value="3" />
+        </div>
+        <div>
+          <label for="burstCount">Concurrent Burst Size</label>
+          <input id="burstCount" type="number" min="2" max="15" value="5" />
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button id="runBtn">Run Full Endpoint Benchmark</button>
+        <button id="burstBtn" class="secondary">Run Concurrency Burst Test</button>
+        <button id="copyBtn" class="secondary" disabled>Copy Markdown Report for AI</button>
+        <span id="statusText" class="muted" style="align-self:center;font-size:12px;">Idle</span>
+      </div>
+      <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat"><div class="stat-label">/ping (No DB)</div><div id="statPing" class="stat-val">—</div></div>
+      <div class="stat"><div class="stat-label">/health (DB SELECT 1)</div><div id="statHealth" class="stat-val">—</div></div>
+      <div class="stat"><div class="stat-label">Slowest Endpoint (Avg)</div><div id="statSlowest" class="stat-val">—</div></div>
+      <div class="stat"><div class="stat-label">Endpoints &gt; 500ms</div><div id="statOver500" class="stat-val">—</div></div>
+      <div class="stat"><div class="stat-label">Errors (4xx/5xx/Net)</div><div id="statErrors" class="stat-val">—</div></div>
+    </div>
+
+    <div class="card table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th>Endpoint</th>
+            <th>Status</th>
+            <th>Cold (ms)</th>
+            <th>Warm Avg (ms)</th>
+            <th>p50 (ms)</th>
+            <th>p95 (ms)</th>
+            <th>Max (ms)</th>
+            <th>Size (KB)</th>
+            <th>X-Request-ID</th>
+          </tr>
+        </thead>
+        <tbody id="resultsBody">
+          <tr><td colspan="10" class="muted">Click "Run Full Endpoint Benchmark" to start.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <label for="reportOutput">Copyable Markdown Report (Paste directly to AI for bottleneck analysis)</label>
+      <textarea id="reportOutput" readonly placeholder="Benchmark results will appear here in Markdown format..."></textarea>
+    </div>
+  </div>
+
+  <script>
+    const presetEl = document.getElementById("preset");
+    const baseUrlEl = document.getElementById("baseUrl");
+    const pingUrlEl = document.getElementById("pingUrl");
+    const iterEl = document.getElementById("iterations");
+    const burstEl = document.getElementById("burstCount");
+    const runBtn = document.getElementById("runBtn");
+    const burstBtn = document.getElementById("burstBtn");
+    const copyBtn = document.getElementById("copyBtn");
+    const statusText = document.getElementById("statusText");
+    const progressFill = document.getElementById("progressFill");
+    const resultsBody = document.getElementById("resultsBody");
+    const reportOutput = document.getElementById("reportOutput");
+
+    presetEl.addEventListener("change", () => {
+      if (presetEl.value !== "custom") {
+        baseUrlEl.value = presetEl.value;
+      }
+      if (presetEl.value === "/api/proxy" && window.location.origin.includes("localhost")) {
+        pingUrlEl.value = "http://localhost:8000/ping";
+      }
+    });
+
+    // Full inventory of read-only GET endpoints across all 18 FastAPI routers
+    const ENDPOINT_CATALOG = [
+      { category: "Baseline", path: "/health", auth: "public" },
+      { category: "Auth", path: "/auth/me", auth: "user" },
+      { category: "Divisions", path: "/divisions", auth: "user" },
+      { category: "Settings", path: "/settings", auth: "user" },
+      { category: "Leaderboard", path: "/leaderboard", auth: "user" },
+      { category: "Leaderboard", path: "/leaderboard/history", auth: "user" },
+      { category: "Members", path: "/members?page=1&page_size=25", auth: "user" },
+      { category: "Members", path: "/members?page=1&page_size=200", auth: "user" },
+      { category: "Members", path: "/members/{memberId}", auth: "user", needs: "memberId" },
+      { category: "Members", path: "/members/{memberId}/point-events?page=1&page_size=25", auth: "user", needs: "memberId" },
+      { category: "Members", path: "/members/{memberId}/lab-verify", auth: "public", needs: "memberId" },
+      { category: "Members", path: "/members/{memberId}/achievement-card", auth: "public", needs: "memberId" },
+      { category: "Tasks", path: "/tasks?page=1&page_size=100", auth: "user" },
+      { category: "Tasks", path: "/tasks/{taskId}", auth: "user", needs: "taskId" },
+      { category: "Point Events", path: "/point-events?page=1&page_size=25", auth: "user" },
+      { category: "Point Events", path: "/point-events/{eventId}", auth: "user", needs: "eventId" },
+      { category: "Attendance", path: "/attendance-sessions/active", auth: "user" },
+      { category: "Attendance", path: "/attendance-sessions/matrix?days=30", auth: "user" },
+      { category: "Attendance", path: "/attendance-sessions/matrix?days=90", auth: "user" },
+      { category: "Certificates", path: "/certificates/my", auth: "user" },
+      { category: "Certificates", path: "/certificates?page=1&page_size=25", auth: "officer" },
+      { category: "Events", path: "/events?page=1&page_size=25", auth: "public" },
+      { category: "Events", path: "/events/{eventId}", auth: "public", needs: "eventIdOrSlug" },
+      { category: "Alumni", path: "/alumni", auth: "public" },
+      { category: "Alumni", path: "/alumni/{alumniId}", auth: "public", needs: "alumniId" },
+      { category: "Profile Changes", path: "/profile-change-requests/me/pending", auth: "user" },
+      { category: "Profile Changes", path: "/profile-change-requests?page=1&page_size=25", auth: "officer" },
+      { category: "Permissions", path: "/permissions", auth: "officer" },
+      { category: "Permissions", path: "/member-permissions?page=1&page_size=25", auth: "officer" },
+      { category: "Annual", path: "/annual-summaries?page=1&page_size=25", auth: "user" },
+      { category: "Admin", path: "/admin/audit-log?page=1&page_size=25", auth: "officer" },
+      { category: "Admin", path: "/admin/login-failures?page=1&page_size=25", auth: "officer" },
+      { category: "Admin", path: "/admin/weekly-performers", auth: "officer" },
+      { category: "Admin", path: "/admin/annual-reset/preview", auth: "president" },
+      { category: "Telegram", path: "/telegram/status", auth: "public" }
+    ];
+
+    let lastReportMarkdown = "";
+    let lastResults = [];
+    let lastBurstResults = [];
+
+    function percentile(sorted, p) {
+      if (!sorted.length) return 0;
+      const idx = Math.ceil((p / 100) * sorted.length) - 1;
+      return sorted[Math.max(0, Math.min(sorted.length - 1, idx))];
+    }
+
+    async function timedFetch(url) {
+      const t0 = performance.now();
+      try {
+        const res = await fetch(url, {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+          headers: { Accept: "application/json" }
+        });
+        const text = await res.text();
+        const ms = performance.now() - t0;
+        return {
+          ok: res.ok,
+          status: res.status,
+          ms,
+          bytes: new Blob([text]).size,
+          requestId: res.headers.get("X-Request-ID") || "-",
+          body: text,
+          error: null
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          status: 0,
+          ms: performance.now() - t0,
+          bytes: 0,
+          requestId: "-",
+          body: "",
+          error: err?.message || "Network Error"
+        };
+      }
+    }
+
+    async function discoverIds(base) {
+      const ids = {};
+      const tryJson = async (path) => {
+        const r = await timedFetch(`${base}${path}`);
+        if (!r.ok) return null;
+        try { return JSON.parse(r.body); } catch { return null; }
+      };
+      const me = await tryJson("/auth/me");
+      if (me?.id) ids.memberId = me.id;
+      if (!ids.memberId) {
+        const members = await tryJson("/members?page=1&page_size=1");
+        if (members?.items?.[0]?.id) ids.memberId = members.items[0].id;
+      }
+      const tasks = await tryJson("/tasks?page=1&page_size=1");
+      if (tasks?.items?.[0]?.id) ids.taskId = tasks.items[0].id;
+      const events = await tryJson("/point-events?page=1&page_size=1");
+      if (events?.items?.[0]?.id) ids.eventId = events.items[0].id;
+      const pubEvents = await tryJson("/events?page=1&page_size=1");
+      if (pubEvents?.items?.[0]?.id) ids.eventIdOrSlug = pubEvents.items[0].slug || pubEvents.items[0].id;
+      const alumni = await tryJson("/alumni");
+      if (Array.isArray(alumni) && alumni[0]?.id) ids.alumniId = alumni[0].id;
+      return ids;
+    }
+
+    function msBadge(ms) {
+      const val = ms.toFixed(1);
+      if (ms >= 1000) return `<span class="badge err">${val}</span>`;
+      if (ms >= 500) return `<span class="badge warn">${val}</span>`;
+      return `<span class="badge ok">${val}</span>`;
+    }
+
+    function statusBadge(status) {
+      if (status >= 200 && status < 300) return `<span class="badge ok">${status}</span>`;
+      if (status === 401 || status === 403) return `<span class="badge warn">${status}</span>`;
+      return `<span class="badge err">${status || "NET"}</span>`;
+    }
+
+    function renderReport(pingRes) {
+      const sorted = [...lastResults].sort((a, b) => b.warmAvg - a.warmAvg);
+      const healthRow = lastResults.find((r) => r.path === "/health");
+      const over500 = lastResults.filter((r) => r.warmAvg > 500 || r.cold > 500).length;
+      const errCount = lastResults.filter((r) => r.status === 0 || r.status >= 400).length;
+
+      document.getElementById("statPing").textContent = pingRes?.ok ? `${pingRes.ms.toFixed(1)} ms` : `ERR (${pingRes?.status ?? 0})`;
+      document.getElementById("statHealth").textContent = healthRow ? `${healthRow.warmAvg.toFixed(1)} ms` : "—";
+      document.getElementById("statSlowest").textContent = sorted[0] ? `${sorted[0].warmAvg.toFixed(1)} ms` : "—";
+      document.getElementById("statOver500").textContent = String(over500);
+      document.getElementById("statErrors").textContent = String(errCount);
+
+      resultsBody.innerHTML = sorted.map((r) => `
+        <tr>
+          <td>${r.category}</td>
+          <td class="mono">${r.path}</td>
+          <td>${statusBadge(r.status)}</td>
+          <td class="mono">${msBadge(r.cold)}</td>
+          <td class="mono">${msBadge(r.warmAvg)}</td>
+          <td class="mono">${r.p50.toFixed(1)}</td>
+          <td class="mono">${r.p95.toFixed(1)}</td>
+          <td class="mono">${r.max.toFixed(1)}</td>
+          <td class="mono">${(r.bytes / 1024).toFixed(1)}</td>
+          <td class="mono muted">${r.requestId}</td>
+        </tr>
+      `).join("");
+
+      const lines = [
+        `### CSEC-ASTU API Latency Benchmark Report`,
+        `- **Timestamp:** ${new Date().toISOString()}`,
+        `- **Origin:** \`${window.location.origin}\``,
+        `- **API Base:** \`${baseUrlEl.value}\``,
+        `- **Runs / Endpoint:** ${iterEl.value} (Run 1 = Cold, Runs 2..N = Warm)`,
+        `- **/ping (DB-free):** ${pingRes?.ok ? `${pingRes.ms.toFixed(1)} ms (HTTP ${pingRes.status})` : `FAILED (HTTP ${pingRes?.status})`}`,
+        `- **/health (DB SELECT 1):** ${healthRow ? `${healthRow.warmAvg.toFixed(1)} ms warm / ${healthRow.cold.toFixed(1)} ms cold` : "N/A"}`,
+        ``,
+        `| Category | Endpoint | HTTP | Cold (ms) | Warm Avg (ms) | p50 (ms) | p95 (ms) | Max (ms) | Size (KB) |`,
+        `| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |`,
+        ...sorted.map((r) =>
+          `| ${r.category} | \`${r.path}\` | ${r.status || "NET"} | ${r.cold.toFixed(1)} | ${r.warmAvg.toFixed(1)} | ${r.p50.toFixed(1)} | ${r.p95.toFixed(1)} | ${r.max.toFixed(1)} | ${(r.bytes / 1024).toFixed(1)} |`
+        ),
+      ];
+
+      if (lastBurstResults.length) {
+        lines.push(
+          ``,
+          `#### Concurrency Burst Test (${burstEl.value}x parallel)`,
+          `| Endpoint | Min (ms) | Avg (ms) | Max (ms) | Wall Total (ms) | Statuses |`,
+          `| :--- | :---: | :---: | :---: | :---: | :--- |`,
+          ...lastBurstResults.map((b) =>
+            `| \`${b.path}\` | ${b.min.toFixed(1)} | ${b.avg.toFixed(1)} | ${b.max.toFixed(1)} | ${b.wallMs.toFixed(1)} | ${b.statuses.join(",")} |`
+          )
+        );
+      }
+
+      lastReportMarkdown = lines.join("\n");
+      reportOutput.value = lastReportMarkdown;
+      copyBtn.disabled = false;
+    }
+
+    runBtn.addEventListener("click", async () => {
+      const base = baseUrlEl.value.replace(/\/+$/, "");
+      const runs = Math.max(1, Math.min(10, Number(iterEl.value) || 3));
+      runBtn.disabled = true;
+      burstBtn.disabled = true;
+      lastResults = [];
+      progressFill.style.width = "0%";
+
+      statusText.textContent = "Testing /ping and discovering sample IDs...";
+      const pingRes = await timedFetch(pingUrlEl.value.trim());
+      const ids = await discoverIds(base);
+
+      const queue = ENDPOINT_CATALOG.filter((item) => !item.needs || ids[item.needs]).map((item) => ({
+        ...item,
+        path: item.needs ? item.path.replace(`{${item.needs}}`, ids[item.needs]) : item.path,
+      }));
+
+      for (let i = 0; i < queue.length; i++) {
+        const item = queue[i];
+        statusText.textContent = `Benchmarking (${i + 1}/${queue.length}): ${item.path}`;
+        progressFill.style.width = `${Math.round(((i + 1) / queue.length) * 100)}%`;
+
+        const samples = [];
+        let lastSample = null;
+        for (let r = 0; r < runs; r++) {
+          lastSample = await timedFetch(`${base}${item.path}`);
+          samples.push(lastSample.ms);
+        }
+
+        const cold = samples[0];
+        const warmSamples = samples.length > 1 ? samples.slice(1) : samples;
+        const sortedWarm = [...warmSamples].sort((a, b) => a - b);
+        const warmAvg = warmSamples.reduce((a, b) => a + b, 0) / warmSamples.length;
+
+        lastResults.push({
+          category: item.category,
+          path: item.path,
+          status: lastSample.status,
+          cold,
+          warmAvg,
+          p50: percentile(sortedWarm, 50),
+          p95: percentile(sortedWarm, 95),
+          max: Math.max(...samples),
+          bytes: lastSample.bytes,
+          requestId: lastSample.requestId,
+        });
+      }
+
+      renderReport(pingRes);
+      statusText.textContent = `Done (${lastResults.length} endpoints benchmarked).`;
+      runBtn.disabled = false;
+      burstBtn.disabled = false;
+    });
+
+    burstBtn.addEventListener("click", async () => {
+      const base = baseUrlEl.value.replace(/\/+$/, "");
+      const n = Math.max(2, Math.min(15, Number(burstEl.value) || 5));
+      burstBtn.disabled = true;
+      runBtn.disabled = true;
+      lastBurstResults = [];
+
+      const targets = [
+        "/auth/me",
+        "/leaderboard",
+        "/members?page=1&page_size=25",
+        "/attendance-sessions/matrix?days=30",
+        "/tasks?page=1&page_size=100",
+      ];
+
+      for (const path of targets) {
+        statusText.textContent = `Burst ${n}x parallel: ${path}`;
+        const t0 = performance.now();
+        const resList = await Promise.all(Array.from({ length: n }, () => timedFetch(`${base}${path}`)));
+        const wallMs = performance.now() - t0;
+        const times = resList.map((r) => r.ms);
+        lastBurstResults.push({
+          path,
+          min: Math.min(...times),
+          avg: times.reduce((a, b) => a + b, 0) / times.length,
+          max: Math.max(...times),
+          wallMs,
+          statuses: resList.map((r) => r.status || 0),
+        });
+      }
+
+      const pingRes = await timedFetch(pingUrlEl.value.trim());
+      renderReport(pingRes);
+      statusText.textContent = `Burst test complete (${n}x parallel).`;
+      burstBtn.disabled = false;
+      runBtn.disabled = false;
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(lastReportMarkdown);
+      const prev = copyBtn.textContent;
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = prev; }, 1500);
+    });
+  </script>
+</body>
+</html>

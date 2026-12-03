@@ -17,8 +17,8 @@ function createQueryClient(pwaMode: boolean) {
   return new QueryClient({
     defaultOptions: {
       queries: {
-        staleTime: 30 * 1000,
-        gcTime: pwaMode ? PWA_PERSIST_MAX_AGE : 10 * 60 * 1000,
+        staleTime: 2 * 60 * 1000,
+        gcTime: pwaMode ? PWA_PERSIST_MAX_AGE : 30 * 60 * 1000,
         refetchOnWindowFocus: false,
         retry: 1,
         networkMode: pwaMode ? "offlineFirst" : "online",
@@ -46,7 +46,9 @@ function createQueryClient(pwaMode: boolean) {
  * (that remount caused "state update on a component that hasn't mounted yet").
  */
 export function QueryProvider({ children }: { children: ReactNode }) {
-  const [queryClient] = useState(() => createQueryClient(true))
+  const [queryClient] = useState(() =>
+    createQueryClient(typeof window !== "undefined" && isPwaStandalone())
+  )
 
   useEffect(() => {
     if (!isPwaStandalone()) return

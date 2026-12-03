@@ -38,34 +38,30 @@ async def leaderboard(
     rows = await db.execute(
         text(
             f"""
+            WITH past AS (
+                SELECT member_id, COALESCE(SUM(final_score), 0) AS past
+                FROM annual_summaries
+                GROUP BY member_id
+            )
             SELECT m.id AS member_id, m.full_name, m.division_id,
                    :buffer + COALESCE(SUM(pe.points_delta), 0) AS cycle_score,
-                   LEAST(:buffer + COALESCE(SUM(pe.points_delta), 0), :cap) AS display_score
+                   LEAST(:buffer + COALESCE(SUM(pe.points_delta), 0), :cap) AS display_score,
+                   COALESCE(p.past, 0) AS past_score
             FROM members m
             LEFT JOIN point_events pe
               ON pe.member_id = m.id
              AND pe.status = 'approved'
              AND pe.academic_year = :year
+            LEFT JOIN past p
+              ON p.member_id = m.id
             WHERE m.is_active = true AND m.google_id IS NOT NULL
             {division_clause}
-            GROUP BY m.id, m.full_name, m.division_id
+            GROUP BY m.id, m.full_name, m.division_id, p.past
             ORDER BY display_score DESC, cycle_score DESC, m.full_name
             """
         ),
         params,
     )
-
-    # Career = past annual finals + current cycle
-    career_rows = await db.execute(
-        text(
-            """
-            SELECT member_id, COALESCE(SUM(final_score), 0) AS past
-            FROM annual_summaries
-            GROUP BY member_id
-            """
-        )
-    )
-    past_map = {str(r.member_id): int(r.past) for r in career_rows}
 
     items: list[LeaderboardItem] = []
     current_rank = 1
@@ -80,7 +76,7 @@ async def leaderboard(
             current_rank = idx
             last_score_key = score_key
 
-        past = past_map.get(str(row.member_id), 0)
+        past = int(row.past_score)
         items.append(
             LeaderboardItem(
                 rank=current_rank,

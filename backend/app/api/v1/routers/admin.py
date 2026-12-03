@@ -79,7 +79,7 @@ async def audit_log(
     ):
         raise HTTPException(status_code=403, detail="President or authorized officer only")
 
-    q = select(PointEvent).options(
+    q = select(PointEvent, func.count().over().label("total_count")).options(
         selectinload(PointEvent.member),
         selectinload(PointEvent.task),
         selectinload(PointEvent.approver),
@@ -98,14 +98,20 @@ async def audit_log(
         q = q.where(PointEvent.created_at <= date_to)
         cq = cq.where(PointEvent.created_at <= date_to)
 
-    total = int((await db.execute(cq)).scalar() or 0)
-    rows = (
+    result_rows = (
         await db.execute(
             q.order_by(PointEvent.created_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
-    ).scalars().all()
+    ).all()
+
+    if result_rows:
+        total = int(result_rows[0].total_count)
+        rows = [r[0] for r in result_rows]
+    else:
+        rows = []
+        total = 0 if page == 1 else int((await db.execute(cq)).scalar() or 0)
 
     items: list[PointEventOut] = []
     for r in rows:

@@ -3,12 +3,16 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query"
 import { tasksService, pointEventsService, type ClaimCreateIn, type OfficerAdjustmentIn, type BatchOfficerEventCreateIn, type TaskCreateIn, type TaskUpdateIn } from "@/lib/api"
 
-export function useTasks(params?: { page?: number; page_size?: number; division_id?: string; active_only?: boolean }) {
+export function useTasks(
+  params?: { page?: number; page_size?: number; division_id?: string; active_only?: boolean },
+  enabled = true
+) {
   return useQuery({
     queryKey: ["tasks", params],
     queryFn: () => tasksService.listTasks(params),
+    enabled,
     placeholderData: keepPreviousData,
-    staleTime: 60 * 1000, // 1 minute
+    staleTime: 3 * 60 * 1000,
   })
 }
 
@@ -16,7 +20,7 @@ export function useCreateClaimMutation() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (data: ClaimCreateIn) => pointEventsService.createClaim(data),
-    onSettled: () => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["point-events"] })
       queryClient.invalidateQueries({ queryKey: ["approvals"] })
       queryClient.invalidateQueries({ queryKey: ["currentUser"] })

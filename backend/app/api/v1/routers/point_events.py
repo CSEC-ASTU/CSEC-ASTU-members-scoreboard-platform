@@ -65,21 +65,27 @@ async def list_point_events(
             )
         )
 
-    # Count via subquery
+    # Count via window function (avoids a separate COUNT round-trip when rows exist)
     count_q = select(func.count()).select_from(q.order_by(None).subquery())
-    total = int((await db.execute(count_q)).scalar() or 0)
-    q = q.options(
+    q = q.add_columns(func.count().over().label("total_count")).options(
         selectinload(PointEvent.member),
         selectinload(PointEvent.task),
         selectinload(PointEvent.approver),
     )
-    rows = (
+    result_rows = (
         await db.execute(
             q.order_by(PointEvent.created_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
-    ).scalars().all()
+    ).all()
+
+    if result_rows:
+        total = int(result_rows[0].total_count)
+        rows = [r[0] for r in result_rows]
+    else:
+        rows = []
+        total = 0 if page == 1 else int((await db.execute(count_q)).scalar() or 0)
 
     items: list[PointEventOut] = []
     for r in rows:

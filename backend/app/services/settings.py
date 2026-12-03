@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from uuid import UUID
 
 from sqlalchemy import select, text
@@ -7,8 +8,37 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import PlatformSetting
 
+_SETTINGS_TTL_SECONDS = 60.0
+_settings_cache: dict[str, object] | None = None
+_settings_cache_expires_at: float = 0.0
+
+
+def invalidate_settings_cache() -> None:
+    global _settings_cache, _settings_cache_expires_at
+    _settings_cache = None
+    _settings_cache_expires_at = 0.0
+
+
+async def _load_settings_map(db: AsyncSession) -> dict[str, object]:
+    global _settings_cache, _settings_cache_expires_at
+    now = time.monotonic()
+    if _settings_cache is not None and now < _settings_cache_expires_at:
+        return _settings_cache
+
+    result = await db.execute(select(PlatformSetting))
+    rows = result.scalars().all()
+    if rows:
+        _settings_cache = {r.key: r.value for r in rows}
+        _settings_cache_expires_at = now + _SETTINGS_TTL_SECONDS
+        return _settings_cache
+    return {}
+
 
 async def get_setting_value(db: AsyncSession, key: str) -> object:
+    cached = await _load_settings_map(db)
+    if key in cached:
+        return cached[key]
+
     result = await db.execute(select(PlatformSetting).where(PlatformSetting.key == key))
     row = result.scalar_one_or_none()
     if row is None:
@@ -54,6 +84,7 @@ async def upsert_setting(db: AsyncSession, key: str, value: object) -> PlatformS
     else:
         row.value = value
     await db.flush()
+    invalidate_settings_cache()
     return row
 
 
@@ -86,40 +117,45 @@ async def fetch_batch_member_scores(db: AsyncSession, member_ids: list[UUID]) ->
 
     str_ids = [str(m) for m in member_ids]
 
-    cycle_stmt = text(
+    scores_stmt = text(
         """
-        SELECT member_id, COALESCE(SUM(points_delta), 0) AS cycle_points
-        FROM point_events
-        WHERE member_id = ANY(:member_ids)
-          AND status = 'approved'
-          AND academic_year = :year
-        GROUP BY member_id
+        WITH cycle AS (
+            SELECT member_id, COALESCE(SUM(points_delta), 0) AS cycle_points
+            FROM point_events
+            WHERE member_id = ANY(:member_ids)
+              AND status = 'approved'
+              AND academic_year = :year
+            GROUP BY member_id
+        ),
+        past AS (
+            SELECT member_id,
+                   COALESCE(SUM(final_score), 0) AS past_total,
+                   COUNT(*) AS past_years_count
+            FROM annual_summaries
+            WHERE member_id = ANY(:member_ids)
+            GROUP BY member_id
+        )
+        SELECT COALESCE(c.member_id, p.member_id) AS member_id,
+               COALESCE(c.cycle_points, 0) AS cycle_points,
+               COALESCE(p.past_total, 0) AS past_total,
+               COALESCE(p.past_years_count, 0) AS past_years_count
+        FROM cycle c
+        FULL OUTER JOIN past p ON c.member_id = p.member_id
         """
     )
-    cycle_res = await db.execute(cycle_stmt, {"member_ids": str_ids, "year": year})
-    cycle_map = {str(row.member_id): int(row.cycle_points) for row in cycle_res}
-
-    past_stmt = text(
-        """
-        SELECT member_id, 
-               COALESCE(SUM(final_score), 0) AS past_total,
-               COUNT(*) AS past_years_count
-        FROM annual_summaries
-        WHERE member_id = ANY(:member_ids)
-        GROUP BY member_id
-        """
-    )
-    past_res = await db.execute(past_stmt, {"member_ids": str_ids})
-    past_map = {str(row.member_id): (int(row.past_total), int(row.past_years_count)) for row in past_res}
+    res = await db.execute(scores_stmt, {"member_ids": str_ids, "year": year})
+    score_map = {
+        str(row.member_id): (int(row.cycle_points), int(row.past_total), int(row.past_years_count))
+        for row in res
+    }
 
     results: dict[UUID, dict[str, int]] = {}
     for mid in member_ids:
         mid_str = str(mid)
-        cycle_pts = cycle_map.get(mid_str, 0)
+        cycle_pts, past_total, past_count = score_map.get(mid_str, (0, 0, 0))
         cycle_score = buffer + cycle_pts
         display_score = min(cycle_score, cap)
 
-        past_total, past_count = past_map.get(mid_str, (0, 0))
         past_net_points = max(0, past_total - (past_count * buffer))
         career_score = buffer + past_net_points + cycle_pts
 

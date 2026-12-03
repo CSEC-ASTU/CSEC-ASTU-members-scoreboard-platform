@@ -8,6 +8,6 @@ export function useLeaderboard(divisionId?: string) {
     queryKey: ["leaderboard", divisionId],
     queryFn: () => leaderboardService.getLeaderboard(divisionId === "all" ? undefined : divisionId),
     placeholderData: keepPreviousData,
-    staleTime: 60 * 1000,
+    staleTime: 3 * 60 * 1000,
   })
 }

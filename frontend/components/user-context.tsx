@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { Member, Permission } from "@/lib/csec-data"
 import type { CurrentUserOut } from "@/lib/api/types"
 import { authService } from "@/lib/api/services/auth"
@@ -112,15 +113,32 @@ function isBrowserOffline(): boolean {
 }
 
 export function UserProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient()
   const [liveUser, setLiveUser] = useState<CurrentUserOut | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isOfflineSession, setIsOfflineSession] = useState(false)
   const mountedRef = useRef(false)
 
+  const { refetch: refetchMe } = useQuery({
+    queryKey: ["currentUser"],
+    queryFn: async () => {
+      const user = await authService.getMe()
+      return user ?? null
+    },
+    staleTime: 5 * 60 * 1000,
+    retry: 0,
+    enabled: false,
+  })
+
   const checkAuth = useCallback(async () => {
     try {
-      const user = await authService.getMe()
+      const result = await refetchMe()
+      const user = result.data
       if (!mountedRef.current) return
+
+      if (result.isError) {
+        throw result.error
+      }
 
       if (user) {
         setLiveUser(user)
@@ -156,7 +174,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     } finally {
       if (mountedRef.current) setIsLoading(false)
     }
-  }, [])
+  }, [refetchMe])
 
   useEffect(() => {
     mountedRef.current = true
@@ -210,6 +228,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     setLiveUser(null)
     setIsOfflineSession(false)
     clearCachedUserProfile()
+    queryClient.setQueryData(["currentUser"], null)
     try {
       if (isPwaStandalone()) {
         const { clearPwaPersistedQueries } = await import("@/lib/pwa-persister")
