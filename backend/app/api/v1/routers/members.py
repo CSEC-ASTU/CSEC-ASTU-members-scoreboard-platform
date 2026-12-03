@@ -40,6 +40,30 @@ from app.services.settings import (
 router = APIRouter()
 
 
+@router.get("/filters")
+async def get_member_filter_options(
+    db: DbSession,
+    user: RequireUser,
+) -> dict[str, list]:
+    """Return distinct departments and joining years across the entire member directory."""
+    depts_res = await db.execute(
+        select(Member.department)
+        .where(Member.department.is_not(None), Member.department != "")
+        .distinct()
+        .order_by(Member.department.asc())
+    )
+    years_res = await db.execute(
+        select(Member.joining_year)
+        .where(Member.joining_year.is_not(None))
+        .distinct()
+        .order_by(Member.joining_year.desc())
+    )
+    return {
+        "departments": [str(r[0]) for r in depts_res.all() if r[0]],
+        "joining_years": [int(r[0]) for r in years_res.all() if r[0] is not None],
+    }
+
+
 @router.get("", response_model=Paginated[MemberListItem])
 async def list_members(
     db: DbSession,
@@ -47,13 +71,15 @@ async def list_members(
     page: int = 1,
     page_size: int = 25,
     division_id: UUID | None = None,
+    department: str | None = None,
+    joining_year: int | None = None,
     role: MemberRole | None = None,
     is_active: bool | None = None,
     search: str | None = None,
 ) -> Paginated[MemberListItem]:
     # All authenticated club members can browse the member directory.
     # Crucial sensitive details (phone, telegram, student ID) are filtered below for non-officers.
-    q = select(Member)
+    q = select(Member, func.count().over().label("total_count"))
     count_q = select(func.count()).select_from(Member)
 
     if division_id is not None:
@@ -64,6 +90,12 @@ async def list_members(
         q = q.where(div_filter)
         count_q = count_q.where(div_filter)
 
+    if department is not None and department.strip():
+        q = q.where(Member.department == department.strip())
+        count_q = count_q.where(Member.department == department.strip())
+    if joining_year is not None:
+        q = q.where(Member.joining_year == joining_year)
+        count_q = count_q.where(Member.joining_year == joining_year)
     if role is not None:
         q = q.where(Member.role == role)
         count_q = count_q.where(Member.role == role)
@@ -72,16 +104,26 @@ async def list_members(
         count_q = count_q.where(Member.is_active == is_active)
     if search:
         like = f"%{search}%"
-        filt = or_(Member.full_name.ilike(like), Member.email.ilike(like))
+        filt = or_(
+            Member.full_name.ilike(like),
+            Member.email.ilike(like),
+            Member.student_id.ilike(like),
+        )
         q = q.where(filt)
         count_q = count_q.where(filt)
 
-    total = int((await db.execute(count_q)).scalar() or 0)
-    rows = (
+    result_rows = (
         await db.execute(
             q.order_by(Member.full_name).offset((page - 1) * page_size).limit(page_size)
         )
-    ).scalars().all()
+    ).all()
+
+    if result_rows:
+        total = int(result_rows[0].total_count)
+        rows = [r[0] for r in result_rows]
+    else:
+        rows = []
+        total = 0 if page == 1 else int((await db.execute(count_q)).scalar() or 0)
 
     active_claimed_ids = [m.id for m in rows if m.google_id]
     batch_scores = await fetch_batch_member_scores(db, active_claimed_ids)

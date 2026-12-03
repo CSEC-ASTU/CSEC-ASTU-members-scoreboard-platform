@@ -1,6 +1,7 @@
 import { apiFetch } from "../client"
 import type {
   MemberDetailOut,
+  MemberFiltersOut,
   MemberLabVerifyOut,
   MemberOut,
   MemberSelfUpdateIn,
@@ -18,6 +19,8 @@ export const membersService = {
     page?: number
     page_size?: number
     division_id?: string
+    department?: string
+    joining_year?: number
     role?: Role
     is_active?: boolean
     search?: string
@@ -30,11 +33,17 @@ export const membersService = {
     page?: number
     page_size?: number
     division_id?: string
+    department?: string
+    joining_year?: number
     role?: Role
     is_active?: boolean
     search?: string
   }): Promise<Paginated<MemberOut>> => {
     return apiFetch<Paginated<MemberOut>>("/members", { params })
+  },
+
+  getFilterOptions: async (): Promise<MemberFiltersOut> => {
+    return apiFetch<MemberFiltersOut>("/members/filters")
   },
 
   getMember: async (id: string): Promise<MemberDetailOut> => {

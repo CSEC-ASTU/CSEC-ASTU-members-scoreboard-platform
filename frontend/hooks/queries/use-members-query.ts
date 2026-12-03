@@ -3,19 +3,33 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query"
 import { ApiError, membersService, pointEventsService, type Role, type MemberSelfUpdateIn } from "@/lib/api"
 
-export function useMembers(params?: {
-  page?: number
-  page_size?: number
-  search?: string
-  division_id?: string
-  role?: Role
-  is_active?: boolean
-}) {
+export function useMembers(
+  params?: {
+    page?: number
+    page_size?: number
+    search?: string
+    division_id?: string
+    department?: string
+    joining_year?: number
+    role?: Role
+    is_active?: boolean
+  },
+  enabled = true
+) {
   return useQuery({
     queryKey: ["members", params],
     queryFn: () => membersService.listMembers(params),
+    enabled,
     placeholderData: keepPreviousData,
-    staleTime: 60 * 1000,
+    staleTime: 3 * 60 * 1000,
+  })
+}
+
+export function useMemberFilterOptions() {
+  return useQuery({
+    queryKey: ["member-filter-options"],
+    queryFn: () => membersService.getFilterOptions(),
+    staleTime: 10 * 60 * 1000,
   })
 }
 
@@ -24,7 +38,7 @@ export function useMemberDetail(memberId?: string) {
     queryKey: ["member", memberId],
     queryFn: () => membersService.getMember(memberId!),
     enabled: Boolean(memberId),
-    staleTime: 60 * 1000,
+    staleTime: 3 * 60 * 1000,
     // "Not a member" (404) and malformed IDs (422) are definitive — don't retry them.
     retry: (failureCount, error) =>
       !(error instanceof ApiError && (error.status === 404 || error.status === 422)) && failureCount < 1,
@@ -46,7 +60,8 @@ export function useMemberEvents(
     queryKey: ["point-events", memberId, params],
     queryFn: () => pointEventsService.listEvents({ member_id: memberId!, ...params }),
     enabled: Boolean(memberId),
-    staleTime: 30 * 1000,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
   })
 }
 
@@ -55,7 +70,8 @@ export function useMemberDetailEvents(memberId?: string | null) {
     queryKey: ["member-events", memberId],
     queryFn: () => membersService.getMemberPointEvents(memberId!),
     enabled: Boolean(memberId),
-    staleTime: 30 * 1000,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
   })
 }
 

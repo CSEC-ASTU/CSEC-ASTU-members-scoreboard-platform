@@ -4,10 +4,11 @@ import { useEffect, useMemo, useState } from "react"
 import { PageHeader } from "@/components/csec/page-header"
 import { MembersSkeleton } from "@/components/csec/skeletons"
 import { DIVISIONS, ROLE_LABELS, type Role } from "@/lib/csec-data"
-import { Users, Download, SlidersHorizontal, Radar, QrCode } from "lucide-react"
+import { Users, Download, SlidersHorizontal, Radar, QrCode, ChevronLeft, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { type MemberOut, type DivisionOut } from "@/lib/api"
-import { useDivisions, useMembers } from "@/hooks/queries"
+import { useDivisions, useMemberFilterOptions, useMembers } from "@/hooks/queries"
 import { exportToCsv, type CsvColumn } from "@/lib/csv-export"
 import { BatchAdjustmentDialog } from "@/components/csec/batch-adjustment-dialog"
 import { BatchQrPrintDialog } from "@/components/csec/batch-qr-print-dialog"
@@ -29,6 +30,8 @@ export function MembersFeature() {
   const [year, setYear] = useState("all")
   const [role, setRole] = useState("all")
   const [statusFilter, setStatusFilter] = useState("all")
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(25)
   const [viewMode, setViewMode] = useState<"directory" | "radar">("directory")
   const [batchDialogOpen, setBatchDialogOpen] = useState(false)
   const [qrPrintDialogOpen, setQrPrintDialogOpen] = useState(false)
@@ -37,25 +40,44 @@ export function MembersFeature() {
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQ(q)
+      setPage(1)
     }, 250)
     return () => clearTimeout(timer)
   }, [q])
 
+  // Reset to page 1 when filters or page size change
+  useEffect(() => {
+    setPage(1)
+  }, [division, department, year, role, statusFilter, pageSize])
+
   const { data: divisionsData, isLoading: divisionsLoading } = useDivisions()
   const divisions: DivisionOut[] = divisionsData || []
+  const { data: filterOptions } = useMemberFilterOptions()
 
   const {
     data: membersData,
     isLoading: membersLoading,
     isFetching: membersFetching,
   } = useMembers({
+    page,
+    page_size: pageSize,
     division_id: division !== "all" ? division : undefined,
+    department: department !== "all" ? department : undefined,
+    joining_year: year !== "all" ? Number(year) : undefined,
     role: role !== "all" ? (role as Role) : undefined,
     is_active: statusFilter === "active" ? true : statusFilter === "inactive" ? false : undefined,
     search: debouncedQ.trim() || undefined,
   })
 
+  const { data: officerFullMembersData } = useMembers(
+    { page: 1, page_size: 500 },
+    officer && (viewMode === "radar" || batchDialogOpen || qrPrintDialogOpen)
+  )
+
   const members: MemberOut[] = membersData?.items || []
+  const totalMembers = membersData?.total ?? members.length
+  const totalPages = Math.max(1, Math.ceil(totalMembers / pageSize))
+  const officerMembers = officerFullMembersData?.items || members
   const isInitialLoading = divisionsLoading || (membersLoading && !membersData)
 
   const divisionMap = useMemo(() => {
@@ -67,23 +89,22 @@ export function MembersFeature() {
   }, [divisions])
 
   const departments = useMemo(
-    () => [...new Set(members.map((m) => m.department).filter(Boolean) as string[])].sort(),
-    [members],
+    () =>
+      filterOptions?.departments?.length
+        ? filterOptions.departments
+        : [...new Set(members.map((m) => m.department).filter(Boolean) as string[])].sort(),
+    [filterOptions, members],
   )
   const years = useMemo(
-    () => [...new Set(members.map((m) => m.joining_year).filter(Boolean) as number[])].sort((a, b) => b - a),
-    [members],
+    () =>
+      filterOptions?.joining_years?.length
+        ? filterOptions.joining_years
+        : [...new Set(members.map((m) => m.joining_year).filter(Boolean) as number[])].sort((a, b) => b - a),
+    [filterOptions, members],
   )
 
   const rows: MemberRowItem[] = useMemo(() => {
-    let list = members
-    if (department !== "all") {
-      list = list.filter((m) => m.department === department)
-    }
-    if (year !== "all") {
-      list = list.filter((m) => String(m.joining_year) === year)
-    }
-    return list.map((m) => {
+    return members.map((m) => {
       const primary = (m.division_id ? divisionMap[m.division_id] : null) || "General"
       const secondary = m.secondary_division_id ? divisionMap[m.secondary_division_id] : null
       return {
@@ -108,7 +129,7 @@ export function MembersFeature() {
         studentId: m.student_id,
       }
     })
-  }, [members, divisionMap, department, year])
+  }, [members, divisionMap])
 
   function handleExportCsv() {
     if (!officer) return
@@ -188,7 +209,7 @@ export function MembersFeature() {
           className="h-8 text-xs gap-1.5"
         >
           <Users className="h-3.5 w-3.5" />
-          Directory List ({rows.length})
+          Directory List ({totalMembers})
         </Button>
         {officer && (
           <Button
@@ -205,7 +226,7 @@ export function MembersFeature() {
 
       {viewMode === "radar" && officer ? (
         <InactivityRadar
-          members={members}
+          members={officerMembers}
           divisions={divisions}
           onActionClick={() => setBatchDialogOpen(true)}
         />
@@ -239,6 +260,57 @@ export function MembersFeature() {
             officer={officer}
             membersFetching={membersFetching}
           />
+
+          {/* Pagination Bar */}
+          {totalMembers > 0 && (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-zinc-200/80 dark:border-white/[0.06] text-xs text-zinc-500 dark:text-zinc-400">
+              <div className="flex items-center gap-3">
+                <span>
+                  Showing{" "}
+                  <strong className="text-zinc-900 dark:text-zinc-100">
+                    {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, totalMembers)}
+                  </strong>{" "}
+                  of <strong className="text-zinc-900 dark:text-zinc-100">{totalMembers}</strong> members
+                </span>
+                <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+                  <SelectTrigger className="h-7 w-[95px] text-xs bg-white dark:bg-transparent border-zinc-200 dark:border-white/[0.08]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="25">25 / page</SelectItem>
+                    <SelectItem value="50">50 / page</SelectItem>
+                    <SelectItem value="100">100 / page</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={page <= 1 || membersFetching}
+                  className="h-8 px-3 text-xs gap-1"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Previous
+                </Button>
+                <span className="px-2 font-mono text-[11px] text-zinc-600 dark:text-zinc-300">
+                  Page {page} of {totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={page >= totalPages || membersFetching}
+                  className="h-8 px-3 text-xs gap-1"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -247,7 +319,7 @@ export function MembersFeature() {
         <BatchAdjustmentDialog
           open={batchDialogOpen}
           onOpenChange={setBatchDialogOpen}
-          members={members}
+          members={officerMembers}
           divisions={divisions}
         />
       )}
@@ -256,7 +328,7 @@ export function MembersFeature() {
         <BatchQrPrintDialog
           open={qrPrintDialogOpen}
           onOpenChange={setQrPrintDialogOpen}
-          members={members}
+          members={officerMembers}
           divisions={divisions}
         />
       )}
