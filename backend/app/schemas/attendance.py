@@ -24,3 +24,8 @@ class AttendanceSessionOut(BaseModel):
     created_at: datetime
     task_title: str | None = None
     division_name: str | None = None
+
+
+class ManualAttendanceMarkRequest(BaseModel):
+    member_id: UUID
+    on_time: bool = True

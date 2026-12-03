@@ -1,5 +1,11 @@
 import { apiFetch } from "../client"
-import type { AttendanceMatrixOut, AttendanceSessionCreateIn, AttendanceSessionOut } from "../types"
+import type {
+  AttendanceMatrixOut,
+  AttendanceSessionCreateIn,
+  AttendanceSessionOut,
+  ManualAttendanceMarkIn,
+  PointEventOut,
+} from "../types"
 
 export const attendanceService = {
   createSession: async (data: AttendanceSessionCreateIn): Promise<AttendanceSessionOut> => {
@@ -18,6 +24,13 @@ export const attendanceService = {
   endSession: async (sessionId: string): Promise<AttendanceSessionOut> => {
     return apiFetch<AttendanceSessionOut>(`/attendance-sessions/${sessionId}/end`, {
       method: "POST",
+    })
+  },
+
+  manualMark: async (sessionId: string, data: ManualAttendanceMarkIn): Promise<PointEventOut> => {
+    return apiFetch<PointEventOut>(`/attendance-sessions/${sessionId}/manual-mark`, {
+      method: "POST",
+      body: JSON.stringify(data),
     })
   },
 

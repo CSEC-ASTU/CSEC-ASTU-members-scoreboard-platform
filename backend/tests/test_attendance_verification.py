@@ -195,3 +195,104 @@ async def test_session_attendance_foreign_division_rejected(mock_settings, cyber
 
     assert exc_info.value.status_code == 403
     assert "active member of this division" in exc_info.value.detail
+
+
+@pytest.mark.asyncio
+async def test_manual_mark_rejected_for_non_creator(mock_settings, dev_division, dev_member, attendance_task):
+    from app.api.v1.routers.attendance import manual_mark_attendance
+    from app.schemas.attendance import ManualAttendanceMarkRequest
+
+    creator_id = uuid.uuid4()
+    other_officer = Member(
+        id=uuid.uuid4(),
+        email="president@astu.edu.et",
+        full_name="President",
+        role=MemberRole.PRESIDENT,
+        division_id=dev_division.id,
+        is_active=True,
+    )
+    session = AttendanceSession(
+        id=uuid.uuid4(),
+        task_id=attendance_task.id,
+        division_id=dev_division.id,
+        code="123456",
+        created_by=creator_id,
+        expires_at=datetime.now(UTC) + timedelta(minutes=60),
+        is_active=True,
+        created_at=datetime.now(UTC),
+    )
+
+    db = AsyncMock()
+    db.get.return_value = session
+    user = MagicMock(member=other_officer)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await manual_mark_attendance(
+            session.id,
+            ManualAttendanceMarkRequest(member_id=dev_member.id, on_time=True),
+            db,
+            user,
+            mock_settings,
+        )
+
+    assert exc_info.value.status_code == 403
+    assert "created this attendance session" in exc_info.value.detail
+
+
+@pytest.mark.asyncio
+async def test_manual_mark_succeeds_for_creator(
+    monkeypatch, mock_settings, dev_division, dev_member, attendance_task
+):
+    from app.api.v1.routers import attendance as attendance_router
+    from app.schemas.attendance import ManualAttendanceMarkRequest
+
+    creator = Member(
+        id=uuid.uuid4(),
+        email="head@astu.edu.et",
+        full_name="Dev Head",
+        role=MemberRole.DIVISION_HEAD,
+        division_id=dev_division.id,
+        is_active=True,
+    )
+    dev_member.is_active = True
+    session_created_at = datetime.now(UTC) - timedelta(minutes=30)
+    session = AttendanceSession(
+        id=uuid.uuid4(),
+        task_id=attendance_task.id,
+        division_id=dev_division.id,
+        title="Weekly Lab",
+        code="123456",
+        created_by=creator.id,
+        expires_at=datetime.now(UTC) + timedelta(minutes=60),
+        is_active=True,
+        created_at=session_created_at,
+    )
+
+    db = AsyncMock()
+    db.add = MagicMock()
+    db.get.side_effect = [session, dev_member, attendance_task]
+    db.scalar.return_value = None
+
+    async def fake_refresh(obj):
+        if getattr(obj, "id", None) is None:
+            obj.id = uuid.uuid4()
+
+    db.refresh.side_effect = fake_refresh
+    monkeypatch.setattr(attendance_router, "get_current_academic_year", AsyncMock(return_value=2026))
+    monkeypatch.setattr(attendance_router, "notify_bot", MagicMock())
+
+    user = MagicMock(member=creator)
+    res = await attendance_router.manual_mark_attendance(
+        session.id,
+        ManualAttendanceMarkRequest(member_id=dev_member.id, on_time=True),
+        db,
+        user,
+        mock_settings,
+    )
+
+    assert res.member_id == dev_member.id
+    assert res.attendance_session_id == session.id
+    assert res.status == PointEventStatus.APPROVED
+    assert res.points_delta == attendance_task.base_points
+    assert res.created_at == session_created_at
+

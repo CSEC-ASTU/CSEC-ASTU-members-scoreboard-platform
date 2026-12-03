@@ -253,11 +253,21 @@ export interface AttendanceSessionOut {
   division_name?: string | null
 }
 
+export interface MemberFiltersOut {
+  departments: string[]
+  joining_years: number[]
+}
+
 export interface AttendanceSessionCreateIn {
   task_id: string
   division_id?: string | null
   title?: string | null
   duration_minutes?: number
+}
+
+export interface ManualAttendanceMarkIn {
+  member_id: string
+  on_time?: boolean
 }
 
 export interface CertificateOut {

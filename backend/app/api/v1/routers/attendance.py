@@ -5,17 +5,24 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import selectinload
 
 from app.core.permissions import has_permission, is_club_wide_officer
 from app.core.rate_limit import RateLimiter
-from app.dependencies import DbSession, RequireUser
-from app.models import Division, Member, Task
+from app.dependencies import AppSettings, DbSession, RequireUser
+from app.models import Division, Member, PointEvent, Task
 from app.models.attendance_session import AttendanceSession
-from app.models.enums import MemberRole
-from app.schemas import AttendanceSessionCreate, AttendanceSessionOut
+from app.models.enums import MemberRole, PointEventStatus, PointEventType
+from app.schemas import (
+    AttendanceSessionCreate,
+    AttendanceSessionOut,
+    ManualAttendanceMarkRequest,
+    PointEventOut,
+)
 from app.services.attendance_analytics import get_attendance_matrix
+from app.services.settings import get_current_academic_year
+from app.services.telegram import notify_bot
 
 router = APIRouter()
 
@@ -133,15 +140,13 @@ async def list_active_sessions(
 
     # Scoping for non-executive officers
     member: Member = user.member
-    if not (member.role in {MemberRole.PRESIDENT, MemberRole.VICE_PRESIDENT} or is_club_wide_officer(member)):
-        if member.role == MemberRole.DIVISION_HEAD:
-            q = q.where(AttendanceSession.division_id == member.division_id)
+    is_exec = member.role in {MemberRole.PRESIDENT, MemberRole.VICE_PRESIDENT} or is_club_wide_officer(member)
+    if not is_exec:
+        enrolled = {d for d in [member.division_id, member.secondary_division_id] if d is not None}
+        if enrolled:
+            q = q.where(or_(AttendanceSession.division_id.in_(enrolled), AttendanceSession.division_id.is_(None)))
         else:
-            enrolled = {d for d in [member.division_id, member.secondary_division_id] if d is not None}
-            if enrolled:
-                q = q.where(AttendanceSession.division_id.in_(enrolled))
-            else:
-                q = q.where(AttendanceSession.division_id.is_(None))
+            q = q.where(AttendanceSession.division_id.is_(None))
 
     if division_id is not None:
         q = q.where(AttendanceSession.division_id == division_id)
@@ -154,6 +159,18 @@ async def list_active_sessions(
         out = AttendanceSessionOut.model_validate(s)
         out.task_title = s.title or (s.task.title if s.task else None)
         out.division_name = s.division.name if s.division else "Club-wide"
+        can_see_code = (
+            is_exec
+            or s.created_by == member.id
+            or (
+                member.role == MemberRole.DIVISION_HEAD
+                and s.division_id is not None
+                and s.division_id in {member.division_id, member.secondary_division_id}
+            )
+            or has_permission(user.permissions, "approve_task", division_id=s.division_id)
+        )
+        if not can_see_code:
+            out.code = "••••••"
         results.append(out)
     return results
 
@@ -249,4 +266,82 @@ async def get_matrix_data(
         days=days,
         member_id=target_member_id,
     )
+
+
+@router.post("/{session_id}/manual-mark", response_model=PointEventOut, status_code=status.HTTP_201_CREATED)
+async def manual_mark_attendance(
+    session_id: UUID,
+    data: ManualAttendanceMarkRequest,
+    db: DbSession,
+    user: RequireUser,
+    settings: AppSettings,
+) -> PointEventOut:
+    """Manually mark a member as attended for a session.
+
+    Strictly restricted to the officer who created the attendance session.
+    """
+    session = await db.get(AttendanceSession, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Attendance session not found")
+
+    if session.created_by is None or session.created_by != user.member.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the officer who created this attendance session can manually mark members present.",
+        )
+
+    target_member = await db.get(Member, data.member_id)
+    if not target_member:
+        raise HTTPException(status_code=404, detail="Member not found")
+    if not target_member.is_active:
+        raise HTTPException(status_code=400, detail="Cannot mark an inactive member present.")
+
+    if session.division_id is not None:
+        member_divs = {d for d in [target_member.division_id, target_member.secondary_division_id] if d is not None}
+        if session.division_id not in member_divs:
+            raise HTTPException(
+                status_code=400,
+                detail="Member does not belong to this session's division.",
+            )
+
+    existing = await db.scalar(
+        select(PointEvent).where(
+            PointEvent.member_id == target_member.id,
+            PointEvent.attendance_session_id == session.id,
+            PointEvent.status != PointEventStatus.REJECTED,
+        )
+    )
+    if existing:
+        raise HTTPException(
+            status_code=400,
+            detail="Member is already marked present for this session.",
+        )
+
+    task = await db.get(Task, session.task_id)
+    year = await get_current_academic_year(db)
+    now = datetime.now(UTC)
+    event_division_id = session.division_id or target_member.division_id or target_member.secondary_division_id
+
+    event = PointEvent(
+        member_id=target_member.id,
+        task_id=session.task_id,
+        division_id=event_division_id,
+        attendance_session_id=session.id,
+        event_type=PointEventType.CLAIM,
+        points_delta=task.base_points if task else 0,
+        reason=f"Manual attendance: {session.title or (task.title if task else 'Session')}",
+        status=PointEventStatus.APPROVED,
+        approved_by=user.member.id,
+        academic_year=year,
+        created_at=session.created_at if data.on_time else now,
+        decided_at=now,
+        decision_reason=f"Manually marked present by {user.member.full_name}",
+    )
+    db.add(event)
+    await db.commit()
+    await db.refresh(event)
+
+    notify_bot(settings, event.id)
+    return PointEventOut.model_validate(event)
+
 

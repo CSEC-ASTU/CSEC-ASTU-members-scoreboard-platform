@@ -5,7 +5,6 @@ import { toast } from "sonner"
 import Layout from "@/components/kokonutui/layout"
 import { PageHeader } from "@/components/csec/page-header"
 import { ClaimDialog } from "@/components/csec/claim-dialog"
-import { SessionCodeCard } from "@/components/csec/session-code-card"
 import List02 from "@/components/kokonutui/list-02"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
@@ -13,12 +12,14 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { useCurrentUser } from "@/components/user-context"
 import { TASK_CATEGORY_LABELS, type PointEvent, type TaskDef, type TaskCategory } from "@/lib/csec-data"
-import { Plus, CheckCircle2, Clock, AlertCircle, ShieldAlert, KeyRound, Search, X } from "lucide-react"
+import { Plus, CheckCircle2, Clock, AlertCircle, ShieldAlert, Search, X } from "lucide-react"
 import { tasksService, pointEventsService, divisionsService, type TaskOut, type PointEventOut, type DivisionOut } from "@/lib/api"
 import { TasksSkeleton } from "@/components/csec/skeletons"
 import { useTasks, useMemberEvents, useDivisions, useCreateClaimMutation} from "@/lib/hooks/use-queries"
 
-const CATEGORIES = Object.keys(TASK_CATEGORY_LABELS) as TaskCategory[]
+const CATEGORIES = (Object.keys(TASK_CATEGORY_LABELS) as TaskCategory[]).filter(
+  (c) => c !== "division_session"
+)
 
 export default function TasksPage() {
   const { currentUser, isAuthenticated } = useCurrentUser()
@@ -96,6 +97,7 @@ export default function TasksPage() {
   const totalEligibleTasks = useMemo(() => {
     return tasks.filter((t) => {
       if (!t.active) return false
+      if (t.category === "division_session") return false
       if (!isClubOfficer && t.division_id && !memberDivisionIds.has(t.division_id)) {
         return false
       }
@@ -107,6 +109,7 @@ export default function TasksPage() {
     return tasks
       .filter((t) => {
         if (!t.active) return false
+        if (t.category === "division_session") return false
         // Non-officer members must only ever see tasks from their enrolled divisions (primary & secondary) or club-wide tasks
         if (!isClubOfficer) {
           if (t.division_id && !memberDivisionIds.has(t.division_id)) {
@@ -196,9 +199,6 @@ export default function TasksPage() {
           </TabsList>
 
           <TabsContent value="tasks" className="mt-6 space-y-4">
-            {/* Officer Live Session Whiteboard Generator */}
-            <SessionCodeCard currentUser={currentUser} tasks={tasks} divisions={divisions} />
-
             {/* Honor Code & Physical Presence Notice */}
             <div className="rounded-2xl border border-zinc-200/80 dark:border-white/[0.06] bg-zinc-50 dark:bg-zinc-900/30 p-4 text-xs text-zinc-600 dark:text-zinc-400 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -385,12 +385,6 @@ export default function TasksPage() {
                       </div>
 
                       <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-white/[0.06] space-y-3">
-                        {task.category === "division_session" ? (
-                          <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400 font-medium">
-                            <KeyRound className="h-3.5 w-3.5" /> Requires Whiteboard PIN
-                          </div>
-                        ) : null}
-
                         {!isEligible ? (
                           <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 py-1.5">
                             <ShieldAlert className="h-3.5 w-3.5 text-zinc-400" />

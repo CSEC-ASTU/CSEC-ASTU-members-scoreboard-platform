@@ -1,7 +1,11 @@
 # Master Schemas Barrel — Backwards-Compatible Re-Exports
 from app.schemas.alumni import AlumniBase, AlumniCreate, AlumniOut, AlumniUpdate
 from app.schemas.annual import AnnualResetPreview, AnnualResetResult, AnnualSummaryOut
-from app.schemas.attendance import AttendanceSessionCreate, AttendanceSessionOut
+from app.schemas.attendance import (
+    AttendanceSessionCreate,
+    AttendanceSessionOut,
+    ManualAttendanceMarkRequest,
+)
 from app.schemas.auth import MeOut, TelegramConnectOut
 from app.schemas.certificates import (
     CertificateCreate,
@@ -103,6 +107,7 @@ __all__ = [
     # Attendance
     "AttendanceSessionCreate",
     "AttendanceSessionOut",
+    "ManualAttendanceMarkRequest",
     # Permissions
     "PermissionOut",
     "MemberPermissionCreate",

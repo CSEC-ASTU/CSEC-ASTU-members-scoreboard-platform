@@ -19,9 +19,19 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
   useActiveAttendanceSessions,
+  useAttendanceMatrix,
   useCreateAttendanceSessionMutation,
   useEndAttendanceSessionMutation,
+  useManualMarkAttendanceMutation,
+  useMembers,
 } from "@/lib/hooks/use-queries"
 import type { TaskOut, DivisionOut } from "@/lib/api"
 import { toast } from "sonner"
@@ -35,6 +45,8 @@ import {
   ShieldCheck,
   Radio,
   Globe,
+  UserCheck,
+  Search,
 } from "lucide-react"
 
 interface SessionCodeCardProps {
@@ -62,6 +74,10 @@ export function SessionCodeCard({ currentUser, tasks, divisions }: SessionCodeCa
   const [durationMinutes, setDurationMinutes] = useState<string>("90")
   const [timeLeft, setTimeLeft] = useState<string>("")
   const [copied, setCopied] = useState(false)
+  const [manualOpen, setManualOpen] = useState(false)
+  const [memberSearch, setMemberSearch] = useState("")
+  const [markOnTime, setMarkOnTime] = useState(true)
+  const [markingMemberId, setMarkingMemberId] = useState<string | null>(null)
 
   const { data: activeSessions = [], isLoading } = useActiveAttendanceSessions(
     isDivisionHead ? (currentUser.divisionId || undefined) : undefined
@@ -69,6 +85,7 @@ export function SessionCodeCard({ currentUser, tasks, divisions }: SessionCodeCa
 
   const createSessionMutation = useCreateAttendanceSessionMutation()
   const endSessionMutation = useEndAttendanceSessionMutation()
+  const manualMarkMutation = useManualMarkAttendanceMutation()
 
   // Eligible attendance tasks: category == "division_session" (active tasks prioritized, fallback to title matching)
   const sessionTasks = tasks.filter(
@@ -103,10 +120,61 @@ export function SessionCodeCard({ currentUser, tasks, divisions }: SessionCodeCa
   const activeSession = activeSessions.find((s) => {
     if (!s.is_active) return false
     if (isDivisionHead) {
-      return s.division_id === currentUser.divisionId
+      return s.division_id === currentUser.divisionId || s.division_id === currentUser.secondaryDivisionId
     }
     return true
   })
+
+  const isSessionCreator = Boolean(activeSession && activeSession.created_by === currentUser.id)
+
+  const { data: membersData } = useMembers(
+    {
+      page_size: 200,
+      is_active: true,
+      division_id: activeSession?.division_id || undefined,
+    },
+    Boolean(manualOpen && activeSession)
+  )
+
+  const { data: matrixData } = useAttendanceMatrix(
+    activeSession?.division_id || undefined,
+    30
+  )
+
+  const attendedMemberIds = new Set(
+    (matrixData?.rows || [])
+      .filter((row) => {
+        if (!activeSession) return false
+        const rec = row.sessions?.[activeSession.id]
+        return rec && (rec.status === "present" || rec.status === "late")
+      })
+      .map((row) => row.member_id)
+  )
+
+  const filteredMembers = (membersData?.items || []).filter((m) => {
+    if (!memberSearch.trim()) return true
+    const q = memberSearch.toLowerCase()
+    return (
+      m.full_name.toLowerCase().includes(q) ||
+      m.email.toLowerCase().includes(q)
+    )
+  })
+
+  async function handleManualMark(memberId: string, fullName: string) {
+    if (!activeSession) return
+    setMarkingMemberId(memberId)
+    try {
+      await manualMarkMutation.mutateAsync({
+        sessionId: activeSession.id,
+        data: { member_id: memberId, on_time: markOnTime },
+      })
+      toast.success(`Marked ${fullName} as ${markOnTime ? "present" : "late"}`)
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to mark member present")
+    } finally {
+      setMarkingMemberId(null)
+    }
+  }
 
   // Real-time countdown timer
   useEffect(() => {
@@ -259,17 +327,110 @@ export function SessionCodeCard({ currentUser, tasks, divisions }: SessionCodeCa
                   </Button>
                 </div>
 
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  onClick={handleEndSession}
-                  disabled={endSessionMutation.isPending}
-                  className="shrink-0"
-                >
-                  <StopCircle className="mr-1.5 h-4 w-4" /> End Session
-                </Button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {isSessionCreator && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setManualOpen(true)}
+                      className="shrink-0"
+                    >
+                      <UserCheck className="mr-1.5 h-4 w-4" /> Manual Check-In
+                    </Button>
+                  )}
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={handleEndSession}
+                    disabled={endSessionMutation.isPending}
+                    className="shrink-0"
+                  >
+                    <StopCircle className="mr-1.5 h-4 w-4" /> End Session
+                  </Button>
+                </div>
               </div>
             </div>
+
+            {isSessionCreator && (
+              <Dialog open={manualOpen} onOpenChange={setManualOpen}>
+                <DialogContent className="max-w-lg">
+                  <DialogHeader>
+                    <DialogTitle>Manual Attendance Check-In</DialogTitle>
+                    <DialogDescription>
+                      Mark members present if they are experiencing network issues. Only you (the session creator) can manually mark attendance for this session.
+                    </DialogDescription>
+                  </DialogHeader>
+
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="relative flex-1">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400 pointer-events-none" />
+                        <Input
+                          type="text"
+                          placeholder="Search member by name or email..."
+                          value={memberSearch}
+                          onChange={(e) => setMemberSearch(e.target.value)}
+                          className="pl-8 h-9 text-xs"
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant={markOnTime ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => setMarkOnTime((prev) => !prev)}
+                        className="h-9 text-xs shrink-0"
+                      >
+                        {markOnTime ? "Mark as On-Time" : "Mark as Late"}
+                      </Button>
+                    </div>
+
+                    <div className="max-h-72 overflow-y-auto divide-y divide-zinc-200/70 dark:divide-white/10 rounded-xl border border-zinc-200/80 dark:border-white/10">
+                      {filteredMembers.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-zinc-500">
+                          No matching active members found.
+                        </div>
+                      ) : (
+                        filteredMembers.map((m) => {
+                          const alreadyMarked = attendedMemberIds.has(m.id)
+                          const isPending = markingMemberId === m.id && manualMarkMutation.isPending
+                          return (
+                            <div
+                              key={m.id}
+                              className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                                  {m.full_name}
+                                </div>
+                                <div className="text-[11px] text-zinc-500 truncate">{m.email}</div>
+                              </div>
+                              {alreadyMarked ? (
+                                <Badge
+                                  variant="outline"
+                                  className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] shrink-0"
+                                >
+                                  <CheckCircle2 className="mr-1 h-3 w-3" /> Present
+                                </Badge>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  disabled={isPending}
+                                  onClick={() => handleManualMark(m.id, m.full_name)}
+                                  className="h-7 px-2.5 text-[11px] shrink-0"
+                                >
+                                  {isPending ? "Marking..." : "Mark Present"}
+                                </Button>
+                              )}
+                            </div>
+                          )
+                        })
+                      )}
+                    </div>
+                  </div>
+                </DialogContent>
+              </Dialog>
+            )}
 
             <div className="rounded-lg bg-zinc-50 dark:bg-zinc-800/40 p-2.5 text-[11px] text-zinc-600 dark:text-zinc-400 flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 shrink-0 text-zinc-400" />

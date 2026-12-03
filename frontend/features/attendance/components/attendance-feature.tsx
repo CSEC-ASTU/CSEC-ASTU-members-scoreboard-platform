@@ -4,7 +4,8 @@ import { useMemo, useState, useEffect } from "react"
 import { PageHeader } from "@/components/csec/page-header"
 import { AttendanceSkeleton } from "@/components/csec/skeletons"
 import { useCurrentUser } from "@/components/user-context"
-import { useAttendanceMatrix, useDivisions } from "@/hooks/queries"
+import { useAttendanceMatrix, useDivisions, useTasks } from "@/hooks/queries"
+import { SessionCodeCard } from "@/components/csec/session-code-card"
 import { exportToCsv, type CsvColumn } from "@/lib/csv-export"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -26,6 +27,7 @@ import { PersonalTimeline } from "./personal-timeline"
 import { DivisionComparisonView } from "./division-comparison-view"
 import { AttendanceMatrixTable } from "./attendance-matrix-table"
 import { SessionDetailDialog } from "./session-detail-dialog"
+import { LiveCheckinCard } from "./live-checkin-card"
 
 const EMPTY_MATRIX: AttendanceMatrixOut = {
   division_id: null,
@@ -52,12 +54,13 @@ export function AttendanceFeature() {
     setMounted(true)
   }, [])
 
-  const { data: divisionsData } = useDivisions()
-
   const isExecutive = currentUser.role === "president" || currentUser.role === "vice_president"
   const isDivisionHead = currentUser.role === "division_head"
   const isOfficer = isExecutive || isDivisionHead
   const isRegularMember = isAuthenticated && !isOfficer
+
+  const { data: divisionsData } = useDivisions()
+  const { data: tasksData } = useTasks({ page_size: 100 }, isOfficer)
 
   // Division Heads default directly to their own division's matrix
   const [selectedDivision, setSelectedDivision] = useState<string>(() => {
@@ -83,23 +86,29 @@ export function AttendanceFeature() {
   const [selectedCell, setSelectedCell] = useState<SelectedCell | null>(null)
 
   const divisions = divisionsData || []
+  const tasks = useMemo(() => {
+    return Array.isArray(tasksData) ? tasksData : (tasksData as any)?.items ?? []
+  }, [tasksData])
   const userDivisionName =
     divisions.find((d) => d.id === currentUser.divisionId)?.name || currentUser.division || "Division"
 
-  // Queries for officer admin matrix
+  // Queries for officer admin matrix (or unauthenticated demo)
   const { data: matrixData, isLoading } = useAttendanceMatrix(
     selectedDivision === "all" ? undefined : selectedDivision,
-    days
+    days,
+    !isRegularMember
   )
 
   // Queries for regular member personal attendance timeline (both club-wide + division)
   const { data: memberClubMatrix, isLoading: isLoadingMemberClub } = useAttendanceMatrix(
     undefined,
-    days
+    days,
+    isRegularMember
   )
   const { data: memberDivMatrix, isLoading: isLoadingMemberDiv } = useAttendanceMatrix(
     currentUser.divisionId || undefined,
-    days
+    days,
+    isRegularMember && Boolean(currentUser.divisionId)
   )
 
   // Strictly use live API data when authenticated
@@ -190,6 +199,23 @@ export function AttendanceFeature() {
     items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
     return items
   }, [isRegularMember, currentUser, memberClubMatrix, memberDivMatrix])
+
+  const checkedInSessionIds = useMemo(() => {
+    if (isRegularMember) {
+      return new Set(
+        personalTimelineItems
+          .filter((i) => i.status !== "absent")
+          .map((i) => i.id)
+      )
+    }
+    const myRow = matrixData?.rows?.find((r) => r.member_id === currentUser.id)
+    if (!myRow?.sessions) return new Set<string>()
+    return new Set(
+      Object.entries(myRow.sessions)
+        .filter(([, s]) => s.status === "present" || s.status === "late")
+        .map(([sessionId]) => sessionId)
+    )
+  }, [isRegularMember, personalTimelineItems, matrixData, currentUser.id])
 
   // Filtered Personal Timeline
   const filteredPersonalTimeline = useMemo(() => {
@@ -289,8 +315,9 @@ export function AttendanceFeature() {
         <>
           <PageHeader
             title="My Attendance & Punctuality"
-            description="Your verified session ledger, attendance streak, and personal punctuality standing."
+            description="Check into live sessions, and track your verified session ledger, streak, and punctuality standing."
           />
+          <LiveCheckinCard currentUser={currentUser} checkedInSessionIds={checkedInSessionIds} />
           <PersonalTimeline
             personalStats={personalStats}
             personalFilter={personalFilter}
@@ -315,10 +342,13 @@ export function AttendanceFeature() {
             }
             description={
               isDivisionHead
-                ? `Direct tracking matrix for ${userDivisionName} trainees and members.`
-                : "Centralized session ledger with automated 15-minute late check-in detection."
+                ? `Launch sessions, mark attendance, and track ${userDivisionName} trainees and members.`
+                : "Launch sessions, mark attendance, and track club-wide punctuality with 15-minute late detection."
             }
           />
+
+          <SessionCodeCard currentUser={currentUser} tasks={tasks} divisions={divisions} />
+          <LiveCheckinCard currentUser={currentUser} checkedInSessionIds={checkedInSessionIds} />
 
           <AttendanceKPIs kpi={kpi} selectedDivision={selectedDivision} />
 
